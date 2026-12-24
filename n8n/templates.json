@@ -1,0 +1,10 @@
+{
+  "member_welcome": { "category": "UTILITY", "body": "Hi {{1}}, welcome to {{2}}! Your {{3}} plan runs from {{4}} to {{5}}. Fee status: {{6}}. Reply STOP to stop reminders." },
+  "membership_reminder": { "category": "UTILITY", "body": "Hi {{1}}, your {{2}} membership at {{3}} expires {{4}} ({{5}}). Renew for Rs {{6}} here: {{7}} - Reply STOP to stop reminders." },
+  "payment_confirmed": { "category": "UTILITY", "body": "Hi {{1}}, we received Rs {{2}}. Your {{3}} membership is valid till {{4}}. See you at the gym!" },
+  "enquiry_reply": { "category": "UTILITY", "body": "Hi {{1}}, thanks for booking a free trial at {{2}}. You asked for the {{3}} slot. Our team will message you shortly to confirm." },
+  "enquiry_followup": { "category": "MARKETING", "body": "Hi {{1}}, still thinking about your free trial at {{2}}? Reply YES and we will book a slot for you. Reply STOP to opt out." },
+  "owner_new_enquiry": { "category": "UTILITY", "body": "New free trial enquiry from {{1}}, phone {{2}}. Goal: {{3}}. Preferred slot: {{4}}. Contact them soon." },
+  "owner_followup": { "category": "UTILITY", "body": "No response yet from {{1}}, phone {{2}}, who enquired on {{3}}. A quick call may help." },
+  "owner_daily_report": { "category": "UTILITY", "body": "Gym report for {{1}}. Active members: {{2}}. Expiring in 7 days: {{3}}. Collected yesterday: Rs {{4}}. Collected this month: Rs {{5}}. Pending: {{6}} members, Rs {{7}}. Names: {{8}}. Send report for live numbers." }
+}

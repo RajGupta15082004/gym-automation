@@ -1,0 +1,363 @@
+{
+  "id": "gymDashboard0001",
+  "name": "Gym 09 - Owner dashboard API",
+  "nodes": [
+    {
+      "id": "452d6da9-4d3a-dba9-ca5b-6224b9aa1e37",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -216
+      ],
+      "parameters": {
+        "content": "### PIN protected\n5 wrong PINs from one address (or 30 in total) lock the dashboard for 15 minutes.",
+        "width": 420,
+        "height": 150
+      }
+    },
+    {
+      "id": "59f88ee4-cb91-6051-5559-1ce777a75aaa",
+      "name": "Dashboard request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "gym/dashboard",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "eb86149c-2fd5-d49b-ac1d-d5947aa55d89"
+    },
+    {
+      "id": "5c1e7e74-c706-e64b-f03f-d55dd65f9f8a",
+      "name": "Recent failures",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        230,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select count(*) filter (where ip = $1::jsonb->>'ip') as mine, count(*) as total from login_failures where at > now() - interval '15 minutes'",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [JSON.stringify({ ip: $json.headers['x-real-ip'] || 'direct' })] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "gymPostgresCred1",
+          "name": "Gym Postgres"
+        }
+      }
+    },
+    {
+      "id": "96d699eb-71ba-af53-7915-c2f12d63e56e",
+      "name": "Check PIN",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst req = $('Dashboard request').first().json, b = req.body || {}, f = $input.first().json;\nconst ip = req.headers['x-real-ip'] || 'direct';\nconst hash = (s) => crypto.createHash('sha256').update(String(s ?? '')).digest();\nif (Number(f.mine) >= 5 || Number(f.total) >= 30) return [{ json: { ok: false, code: 429, ip, count: false, error: 'Too many wrong attempts. Try again in 15 minutes.' } }];\nif (!$env.OWNER_PIN || !crypto.timingSafeEqual(hash(b.pin), hash($env.OWNER_PIN))) return [{ json: { ok: false, code: 401, ip, count: true, error: 'Wrong PIN.' } }];\nconst id = Number(b.id);\nconst action = ['paid', 'close'].includes(b.action) && Number.isInteger(id) ? b.action : 'data';\nconst amount = Number.isInteger(b.amount) && b.amount > 0 && b.amount < 1000000 ? b.amount : null;\nconst ref = 'dash:' + (/^[\\w-]{16,64}$/.test(b.ref || '') ? b.ref : crypto.randomUUID());\nreturn [{ json: { ok: true, action, id: action === 'data' ? null : id, amount, ref } }];"
+      }
+    },
+    {
+      "id": "1aff5bd7-2396-b9ae-0a3a-e34ac7298ce5",
+      "name": "PIN correct?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        690,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "cba4d14d-5dab-2bb1-ab7c-ece4d30fbb77",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "8815303e-9768-dd76-5074-56ca67a2c4e6",
+      "name": "Apply action",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        920,
+        -90
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "with d as (select $1::jsonb j),\nc as (update enquiries set status = 'closed' from d where j->>'action' = 'close' and id = (j->>'id')::int returning 1)\nselect case when j->>'action' = 'paid' then apply_payment((j->>'id')::int, (j->>'amount')::int, 'dashboard', j->>'ref') end as result from d",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [JSON.stringify($json)] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "gymPostgresCred1",
+          "name": "Gym Postgres"
+        }
+      }
+    },
+    {
+      "id": "72c0dfca-06a2-48ee-6918-7fc6fd67db32",
+      "name": "Load dashboard",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1150,
+        -90
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select dashboard_data() as data",
+        "options": {
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "gymPostgresCred1",
+          "name": "Gym Postgres"
+        }
+      }
+    },
+    {
+      "id": "8039f646-3bd8-c3c7-2e09-81ad8a63b5a1",
+      "name": "Dashboard data",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1380,
+        -90
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, data: $json.data } }}",
+        "options": {
+          "responseCode": "={{ 200 }}"
+        }
+      }
+    },
+    {
+      "id": "d539cc4e-21d3-0ecd-2585-73f2190302d4",
+      "name": "Confirmation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1610,
+        -90
+      ],
+      "parameters": {
+        "jsCode": "const r = $('Apply action').first().json.result, ref = $('Check PIN').first().json.ref;\nreturn r?.ok && !r.duplicate ? [{ json: { audience: 'member', to: r.phone, template: 'payment_confirmed', params: [r.name, r.amount, r.plan, r.expiry], dedupe_key: 'paid:' + ref } }] : [];"
+      }
+    },
+    {
+      "id": "0429d855-6c34-5ae4-e106-96a87b6e39de",
+      "name": "Send WhatsApp",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1840,
+        -90
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gymWaSend0000001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {}
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "5796626d-ce59-e527-4946-4433af825fb4",
+      "name": "Record failure",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        920,
+        90
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "with d as (select $1::jsonb j), i as (insert into login_failures (ip) select j->>'ip' from d where (j->>'count')::boolean returning 1)\nselect j->>'error' as error, (j->>'code')::int as code from d",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [JSON.stringify($json)] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "gymPostgresCred1",
+          "name": "Gym Postgres"
+        }
+      }
+    },
+    {
+      "id": "f73061dd-577b-6135-4282-6a18b9bdd326",
+      "name": "Refuse",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1150,
+        90
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: false, error: $json.error } }}",
+        "options": {
+          "responseCode": "={{ $json.code }}"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Dashboard request": {
+      "main": [
+        [
+          {
+            "node": "Recent failures",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recent failures": {
+      "main": [
+        [
+          {
+            "node": "Check PIN",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check PIN": {
+      "main": [
+        [
+          {
+            "node": "PIN correct?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PIN correct?": {
+      "main": [
+        [
+          {
+            "node": "Apply action",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply action": {
+      "main": [
+        [
+          {
+            "node": "Load dashboard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load dashboard": {
+      "main": [
+        [
+          {
+            "node": "Dashboard data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dashboard data": {
+      "main": [
+        [
+          {
+            "node": "Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirmation": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record failure": {
+      "main": [
+        [
+          {
+            "node": "Refuse",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {}
+}

@@ -1,0 +1,244 @@
+{
+  "id": "gymTrial00000001",
+  "name": "Gym 02 - Free trial enquiry",
+  "nodes": [
+    {
+      "id": "a03a7adf-d7dd-8a4e-bf05-b1efc9d17123",
+      "name": "Trial form",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "gym/trial",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "80c6b0ce-95d4-ea98-de1d-6bace6fe2fbe"
+    },
+    {
+      "id": "08e0f7d4-10cc-4d05-df1c-a0e1acd99280",
+      "name": "Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        230,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const phone = (v) => { const d = String(v ?? '').replace(/\\D/g, '').replace(/^0+/, ''); const p = d.length === 10 ? '91' + d : d; return /^91[6-9]\\d{9}$/.test(p) ? p : null; };\nconst clean = (v, n) => String(v ?? '').replace(/[\\u0000-\\u001f<>]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, n);\nconst b = $input.first().json.body || {};\nconst d = { name: clean(b.name, 60), phone: phone(b.phone), goal: clean(b.goal, 60), slot: clean(b.slot, 40), consent: b.consent === true };\nlet error = null;\nif (d.name.length < 2) error = 'Please enter your name.';\nelse if (!d.phone) error = 'Please enter a valid 10-digit mobile number.';\nreturn [{ json: { ...d, error, bot: !!b.website } }];"
+      }
+    },
+    {
+      "id": "95f66c26-cbb6-5496-aad3-764c0f977c3e",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "2b0ed1f8-da5e-698a-eae7-56bc46f8dc8e",
+              "leftValue": "={{ !$json.error && !$json.bot }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c323d924-1721-4d73-c1fc-06a5d030b8fe",
+      "name": "Save enquiry",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        690,
+        -90
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "with d as (select $1::jsonb j), ins as (\n  insert into enquiries (name, phone, goal, slot, wa_opt_in)\n  select j->>'name', j->>'phone', j->>'goal', j->>'slot', (j->>'consent')::boolean from d\n  where (select count(*) from enquiries where phone = j->>'phone' and created_at > now() - interval '1 day') < 3\n    and (select count(*) from enquiries where created_at > now() - interval '1 hour') < 60\n  returning id)\nselect (select id from ins) as id",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [JSON.stringify($json)] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "gymPostgresCred1",
+          "name": "Gym Postgres"
+        }
+      }
+    },
+    {
+      "id": "f601bf0c-ac69-5969-ecc2-ee18943804f9",
+      "name": "Thank you",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        920,
+        -90
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true } }}",
+        "options": {
+          "responseCode": "={{ 200 }}"
+        }
+      }
+    },
+    {
+      "id": "962dc57a-f521-6a1d-109e-10c59fb8daa4",
+      "name": "Owner alert and auto-reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1150,
+        -90
+      ],
+      "parameters": {
+        "jsCode": "const id = $('Save enquiry').first().json.id;\nif (!id) return [];\nconst d = $('Validate').first().json;\nconst owners = String($env.OWNER_PHONES || '').split(',').map((s) => s.replace(/\\D/g, '')).filter(Boolean);\nreturn [\n  ...owners.map((to) => ({ json: { audience: 'owner', to, template: 'owner_new_enquiry', params: [d.name, '+' + d.phone, d.goal, d.slot], dedupe_key: 'enq-owner:' + id + ':' + to } })),\n  { json: { audience: 'lead', to: d.phone, template: 'enquiry_reply', params: [d.name, $env.GYM_NAME, d.slot || 'first available'], dedupe_key: 'enq-lead:' + id } },\n];"
+      }
+    },
+    {
+      "id": "3f88ffea-6cfa-bd8a-9cfa-8f85f2810a9a",
+      "name": "Send WhatsApp",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1380,
+        -90
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gymWaSend0000001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {}
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "4b1b88cd-11c5-b9dc-0e17-3ac8c79e7b95",
+      "name": "Not accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        690,
+        90
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.bot ? { ok: true } : { ok: false, error: $json.error } }}",
+        "options": {
+          "responseCode": "={{ $json.bot ? 200 : 400 }}"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Trial form": {
+      "main": [
+        [
+          {
+            "node": "Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Save enquiry",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Not accepted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save enquiry": {
+      "main": [
+        [
+          {
+            "node": "Thank you",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Thank you": {
+      "main": [
+        [
+          {
+            "node": "Owner alert and auto-reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Owner alert and auto-reply": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {}
+}

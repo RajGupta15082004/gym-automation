@@ -1,0 +1,276 @@
+{
+  "id": "gymWaSend0000001",
+  "name": "Gym 01 - Send WhatsApp (shared)",
+  "nodes": [
+    {
+      "id": "717c00e1-9d91-39a5-ca36-5c52285ec63f",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -216
+      ],
+      "parameters": {
+        "content": "### Every outgoing message passes through here\nThe database refuses recipients who have not opted in and anything already sent (`dedupe_key`). With `WA_DRY_RUN=true` messages are only logged.",
+        "width": 420,
+        "height": 150
+      }
+    },
+    {
+      "id": "9456cb3d-563b-ab93-fdd3-cff9b0e9c408",
+      "name": "Called by other workflows",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "904f0e36-5f18-f3ef-9bbd-825968a27b30",
+      "name": "Build message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        230,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const templates = {\"member_welcome\":\"Hi {{1}}, welcome to {{2}}! Your {{3}} plan runs from {{4}} to {{5}}. Fee status: {{6}}. Reply STOP to stop reminders.\",\"membership_reminder\":\"Hi {{1}}, your {{2}} membership at {{3}} expires {{4}} ({{5}}). Renew for Rs {{6}} here: {{7}} - Reply STOP to stop reminders.\",\"payment_confirmed\":\"Hi {{1}}, we received Rs {{2}}. Your {{3}} membership is valid till {{4}}. See you at the gym!\",\"enquiry_reply\":\"Hi {{1}}, thanks for booking a free trial at {{2}}. You asked for the {{3}} slot. Our team will message you shortly to confirm.\",\"enquiry_followup\":\"Hi {{1}}, still thinking about your free trial at {{2}}? Reply YES and we will book a slot for you. Reply STOP to opt out.\",\"owner_new_enquiry\":\"New free trial enquiry from {{1}}, phone {{2}}. Goal: {{3}}. Preferred slot: {{4}}. Contact them soon.\",\"owner_followup\":\"No response yet from {{1}}, phone {{2}}, who enquired on {{3}}. A quick call may help.\",\"owner_daily_report\":\"Gym report for {{1}}. Active members: {{2}}. Expiring in 7 days: {{3}}. Collected yesterday: Rs {{4}}. Collected this month: Rs {{5}}. Pending: {{6}} members, Rs {{7}}. Names: {{8}}. Send report for live numbers.\"};\nreturn $input.all().filter((i) => i.json.to && (i.json.template || i.json.text)).map(({ json: j }) => {\n  const base = { messaging_product: 'whatsapp', to: j.to };\n  let payload, preview;\n  if (j.template) {\n    // Meta rejects empty parameters and line breaks inside parameters\n    const params = (j.params || []).map((p) => String(p ?? '').replace(/\\s+/g, ' ').trim().slice(0, 600) || '-');\n    preview = templates[j.template].replace(/\\{\\{(\\d+)\\}\\}/g, (_, n) => params[n - 1] ?? '-');\n    payload = { ...base, type: 'template', template: { name: j.template, language: { code: $env.WA_LANG || 'en' }, components: [{ type: 'body', parameters: params.map((text) => ({ type: 'text', text })) }] } };\n  } else {\n    preview = j.text;\n    payload = { ...base, type: 'text', text: { body: j.text.slice(0, 4000), preview_url: false } };\n  }\n  return { json: { audience: j.audience, to: j.to, template: j.template || null, dedupe_key: j.dedupe_key || null, preview, payload } };\n});"
+      }
+    },
+    {
+      "id": "d6019944-750b-64a1-7053-d96e72bf7d86",
+      "name": "Check opt-in and reserve",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select * from queue_message($1::jsonb)",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [JSON.stringify($json)] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "gymPostgresCred1",
+          "name": "Gym Postgres"
+        }
+      }
+    },
+    {
+      "id": "d9e14f05-7dfd-c252-0310-8837df034df9",
+      "name": "Allowed only",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        690,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().filter((i) => i.json.id);"
+      }
+    },
+    {
+      "id": "6e231c82-5e50-4ed4-3db8-909eb08b43be",
+      "name": "Dry run?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        920,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "13d4e755-47b7-d6ca-9be3-3c14e2418702",
+              "leftValue": "={{ $env.WA_DRY_RUN !== 'false' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5917beba-7ad0-3dc4-53c4-9d5ca44cb55d",
+      "name": "Log as simulated",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1150,
+        -90
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "update messages set status = 'simulated' where id = ($1::jsonb->>'id')::int returning id, status",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [JSON.stringify($json)] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "gymPostgresCred1",
+          "name": "Gym Postgres"
+        }
+      }
+    },
+    {
+      "id": "5cd09f01-c968-75f7-cf38-3859087772ec",
+      "name": "WhatsApp Cloud API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1150,
+        90
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/{{ $env.WA_API_VERSION }}/{{ $env.WA_PHONE_NUMBER_ID }}/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.WA_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "f109334b-9808-bf69-0abd-3e3e1c1ec235",
+      "name": "Save result",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1380,
+        90
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "update messages set wa_id = $1::jsonb->>'wa_id', error = $1::jsonb->>'error',\n  status = case when $1::jsonb->>'wa_id' is null then 'failed' else 'sent' end\nwhere id = ($1::jsonb->>'id')::int returning id, status",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [JSON.stringify({ id: $('Allowed only').item.json.id, wa_id: $json.messages?.[0]?.id ?? null, error: $json.error ? JSON.stringify($json.error).slice(0, 900) : null })] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "gymPostgresCred1",
+          "name": "Gym Postgres"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Called by other workflows": {
+      "main": [
+        [
+          {
+            "node": "Build message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build message": {
+      "main": [
+        [
+          {
+            "node": "Check opt-in and reserve",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check opt-in and reserve": {
+      "main": [
+        [
+          {
+            "node": "Allowed only",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Allowed only": {
+      "main": [
+        [
+          {
+            "node": "Dry run?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dry run?": {
+      "main": [
+        [
+          {
+            "node": "Log as simulated",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "WhatsApp Cloud API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp Cloud API": {
+      "main": [
+        [
+          {
+            "node": "Save result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {}
+}

@@ -1,0 +1,148 @@
+{
+  "id": "gymFollowup00001",
+  "name": "Gym 08 - Enquiry follow-up (24 hours)",
+  "nodes": [
+    {
+      "id": "43fdc166-0fc0-8b0f-7824-c85bc48f88bc",
+      "name": "Hourly, 9 AM to 8 PM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9-20 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "1f9f9f50-f581-a323-0c9a-731f78f3b1b9",
+      "name": "No response in 24 hours",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        230,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "update enquiries set followup_sent_at = now()\nwhere status = 'new' and followup_sent_at is null and created_at < now() - interval '24 hours' and created_at > now() - interval '7 days'\nreturning id, name, phone, to_char(created_at, 'DD Mon') as day",
+        "options": {
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "gymPostgresCred1",
+          "name": "Gym Postgres"
+        }
+      }
+    },
+    {
+      "id": "8133519b-8b80-9de4-3e77-d71902e06f5d",
+      "name": "Write follow-ups",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const owners = String($env.OWNER_PHONES || '').split(',').map((s) => s.replace(/\\D/g, '')).filter(Boolean);\nreturn $input.all().filter((i) => i.json.id).flatMap(({ json: e }) => [\n  { json: { audience: 'lead', to: e.phone, template: 'enquiry_followup', params: [e.name, $env.GYM_NAME], dedupe_key: 'fu-lead:' + e.id } },\n  ...owners.map((to) => ({ json: { audience: 'owner', to, template: 'owner_followup', params: [e.name, '+' + e.phone, e.day], dedupe_key: 'fu-owner:' + e.id + ':' + to } })),\n]);"
+      }
+    },
+    {
+      "id": "179123da-6d70-0aa2-8150-fe0adb80568e",
+      "name": "Send WhatsApp",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        690,
+        0
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gymWaSend0000001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {}
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "5347df23-14bb-7696-2870-636d1593c68f",
+      "name": "Run now",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        180
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Run now": {
+      "main": [
+        [
+          {
+            "node": "No response in 24 hours",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hourly, 9 AM to 8 PM": {
+      "main": [
+        [
+          {
+            "node": "No response in 24 hours",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "No response in 24 hours": {
+      "main": [
+        [
+          {
+            "node": "Write follow-ups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write follow-ups": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {}
+}

@@ -1,0 +1,27 @@
+{
+  "_note": "SAMPLE PRICES. This file feeds both the website and the database (npm run setup).",
+  "tiers": [
+    {
+      "id": "basic",
+      "name": "Basic",
+      "line": "The full gym floor, on your own schedule.",
+      "prices": { "1": 1200, "3": 3200, "12": 10800 },
+      "features": ["Full gym floor access", "Locker and shower", "Fitness assessment on joining"]
+    },
+    {
+      "id": "pro",
+      "name": "Pro",
+      "popular": true,
+      "line": "Gym floor plus every group class.",
+      "prices": { "1": 2000, "3": 5400, "12": 18000 },
+      "features": ["Everything in Basic", "CrossFit, Yoga and Zumba", "Diet plan every month", "2 guest passes a month"]
+    },
+    {
+      "id": "elite",
+      "name": "Elite",
+      "line": "A personal trainer who tracks every rep.",
+      "prices": { "1": 5000, "3": 13500, "12": 46000 },
+      "features": ["Everything in Pro", "12 personal training sessions a month", "Steam and recovery zone", "Freeze for up to 30 days"]
+    }
+  ]
+}

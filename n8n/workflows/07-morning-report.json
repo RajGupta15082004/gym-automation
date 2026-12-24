@@ -1,0 +1,148 @@
+{
+  "id": "gymDailyReport01",
+  "name": "Gym 07 - Owner morning report (daily 8 AM)",
+  "nodes": [
+    {
+      "id": "214be2da-698f-91e8-6d87-f3dca04304d6",
+      "name": "Every day 8 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a2616278-9ae0-7c7c-b6d5-de68a10f375d",
+      "name": "Live numbers",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        230,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select gym_report() as r",
+        "options": {
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "gymPostgresCred1",
+          "name": "Gym Postgres"
+        }
+      }
+    },
+    {
+      "id": "ce0a110a-2fae-6799-bfde-9138e8581c6b",
+      "name": "Write report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const r = $input.first().json.r;\nconst owners = String($env.OWNER_PHONES || '').split(',').map((s) => s.replace(/\\D/g, '')).filter(Boolean);\nconst names = r.pending_list.slice(0, 10).map((p) => p.name).join(', ') + (r.pending > 10 ? ' and ' + (r.pending - 10) + ' more' : '');\nreturn owners.map((to) => ({ json: { audience: 'owner', to, template: 'owner_daily_report', params: [r.date, r.active, r.expiring, r.yesterday, r.month, r.pending, r.pending_amount, names || 'none'], dedupe_key: 'daily:' + r.date + ':' + to } }));"
+      }
+    },
+    {
+      "id": "0e6036db-fcb3-1ad3-868f-da1f57a4547b",
+      "name": "Send WhatsApp",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        690,
+        0
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gymWaSend0000001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {}
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "fdf08866-3258-ec16-68f7-c3eaf38feadf",
+      "name": "Run now",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        180
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Run now": {
+      "main": [
+        [
+          {
+            "node": "Live numbers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every day 8 AM": {
+      "main": [
+        [
+          {
+            "node": "Live numbers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Live numbers": {
+      "main": [
+        [
+          {
+            "node": "Write report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write report": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {}
+}

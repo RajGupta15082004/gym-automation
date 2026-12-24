@@ -1,0 +1,15 @@
+{
+  "name": "gym-automation",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "workflows": "node scripts/build-workflows.mjs",
+    "build": "npm --prefix web run build",
+    "dev": "npm --prefix web run dev",
+    "setup": "npm --prefix web install && npm run build && node scripts/setup.mjs",
+    "demo": "docker compose exec -T db psql -U gym -d gym -v ON_ERROR_STOP=1 < db/demo.sql",
+    "demo:clear": "docker compose exec -T db psql -U gym -d gym -c \"delete from members where is_demo; delete from enquiries where is_demo;\"",
+    "qr": "node scripts/qr.mjs",
+    "test": "node scripts/test.mjs"
+  }
+}

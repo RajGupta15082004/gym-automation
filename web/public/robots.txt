@@ -1,0 +1,5 @@
+User-agent: *
+Disallow: /owner
+Disallow: /join
+Disallow: /pay
+Disallow: /api/

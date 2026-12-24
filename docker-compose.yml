@@ -1,0 +1,56 @@
+name: taqat-gym
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: gym
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run npm run setup first}
+      POSTGRES_DB: gym
+      TZ: Asia/Kolkata
+      PGTZ: Asia/Kolkata
+    command: ["postgres", "-c", "timezone=Asia/Kolkata"]
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gym -d gym"]
+      interval: 3s
+      retries: 20
+
+  n8n:
+    image: n8nio/n8n:2.50.20
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    # Editor is reachable from this machine only. The public sees /api/* via Caddy.
+    ports: ["127.0.0.1:5678:5678"]
+    env_file: .env
+    environment:
+      GENERIC_TIMEZONE: Asia/Kolkata
+      TZ: Asia/Kolkata
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?run npm run setup first}
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      NODE_FUNCTION_ALLOW_BUILTIN: crypto
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      EXECUTIONS_DATA_PRUNE: "true"
+      EXECUTIONS_DATA_MAX_AGE: "336"
+    volumes:
+      - n8n:/home/node/.n8n
+      - ./n8n:/import:ro
+
+  web:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [n8n]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports: ["${HTTP_PORT:-8080}:80", "${HTTPS_PORT:-8443}:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./web/dist:/srv:ro
+      - caddy:/data
+
+volumes:
+  db:
+  n8n:
+  caddy:

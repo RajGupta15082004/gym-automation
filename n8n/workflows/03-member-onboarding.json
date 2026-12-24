@@ -1,0 +1,244 @@
+{
+  "id": "gymOnboard000001",
+  "name": "Gym 03 - Member onboarding (QR form)",
+  "nodes": [
+    {
+      "id": "c7512075-5ca8-9b98-b64b-a5c13000a03b",
+      "name": "Join form",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "gym/join",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "5339d382-639c-d3fb-a452-02ff1eda4f2f"
+    },
+    {
+      "id": "a8ae3aaf-8993-676d-2b54-2cef00c90643",
+      "name": "Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        230,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const phone = (v) => { const d = String(v ?? '').replace(/\\D/g, '').replace(/^0+/, ''); const p = d.length === 10 ? '91' + d : d; return /^91[6-9]\\d{9}$/.test(p) ? p : null; };\nconst clean = (v, n) => String(v ?? '').replace(/[\\u0000-\\u001f<>]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, n);\nconst b = $input.first().json.body || {};\nconst d = { name: clean(b.name, 60), phone: phone(b.phone), plan: clean(b.plan, 20), start: String(b.start || ''), consent: b.consent === true };\nconst days = (Date.parse(d.start) - Date.now()) / 864e5;\nlet error = null, code = 400;\nif (!$env.JOIN_KEY || b.key !== $env.JOIN_KEY) { error = 'Please scan the QR code at reception to open this form.'; code = 403; }\nelse if (d.name.length < 2) error = 'Please enter your name.';\nelse if (!d.phone) error = 'Please enter a valid 10-digit mobile number.';\nelse if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(d.start) || !(days > -32 && days < 61)) error = 'Start date must be within the last month or the next two months.';\nreturn [{ json: { ...d, error, code } }];"
+      }
+    },
+    {
+      "id": "159b0e0d-3b88-fef4-cc6d-54c4f096f668",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "2b0ed1f8-da5e-698a-eae7-56bc46f8dc8e",
+              "leftValue": "={{ !$json.error }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "dafd5a19-41f4-23ec-002f-43359da64ade",
+      "name": "Save member",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        690,
+        -90
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "with d as (select $1::jsonb j), ins as (\n  insert into members (name, phone, plan_code, start_date, expiry_date, wa_opt_in, opt_in_at)\n  select j->>'name', j->>'phone', p.code, (j->>'start')::date, ((j->>'start')::date + make_interval(months => p.months))::date,\n         (j->>'consent')::boolean, case when (j->>'consent')::boolean then now() end\n  from d join plans p on p.code = j->>'plan' and p.is_active\n  on conflict (phone) do nothing\n  returning *)\nselect i.id, i.name, i.phone, p.name as plan, p.price,\n       to_char(i.start_date, 'DD Mon YYYY') as start, to_char(i.expiry_date, 'DD Mon YYYY') as expiry,\n       exists (select 1 from members m, d where m.phone = d.j->>'phone') as already\nfrom d left join ins i on true left join plans p on p.code = i.plan_code",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [JSON.stringify($json)] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "gymPostgresCred1",
+          "name": "Gym Postgres"
+        }
+      }
+    },
+    {
+      "id": "f21ce505-c498-647c-ba60-1351bb63890b",
+      "name": "Result",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        920,
+        -90
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.id ? { ok: true, plan: $json.plan, price: $json.price, start: $json.start, expiry: $json.expiry } : { ok: false, error: $json.already ? 'This number is already registered. Please speak to reception to renew.' : 'Please choose a plan.' } }}",
+        "options": {
+          "responseCode": "={{ $json.id ? 200 : 409 }}"
+        }
+      }
+    },
+    {
+      "id": "70aa1095-c9ec-a420-1d7a-44a4a3d03f16",
+      "name": "Welcome message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1150,
+        -90
+      ],
+      "parameters": {
+        "jsCode": "const m = $('Save member').first().json;\nif (!m.id) return [];\nreturn [{ json: { audience: 'member', to: m.phone, template: 'member_welcome', params: [m.name, $env.GYM_NAME, m.plan, m.start, m.expiry, 'pending, Rs ' + m.price], dedupe_key: 'welcome:' + m.id } }];"
+      }
+    },
+    {
+      "id": "19650750-923e-3d28-26c6-919ecabc533d",
+      "name": "Send WhatsApp",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1380,
+        -90
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gymWaSend0000001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {}
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "74297136-edf1-4ece-2290-e72101492414",
+      "name": "Not accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        690,
+        90
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: false, error: $json.error } }}",
+        "options": {
+          "responseCode": "={{ $json.code }}"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Join form": {
+      "main": [
+        [
+          {
+            "node": "Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Save member",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Not accepted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save member": {
+      "main": [
+        [
+          {
+            "node": "Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Result": {
+      "main": [
+        [
+          {
+            "node": "Welcome message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Welcome message": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {}
+}

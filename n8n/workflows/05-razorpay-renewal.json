@@ -1,0 +1,261 @@
+{
+  "id": "gymRazorpay00001",
+  "name": "Gym 05 - Online payment auto-renewal",
+  "nodes": [
+    {
+      "id": "82049491-4635-ca2d-1425-81c25fd2fc44",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -216
+      ],
+      "parameters": {
+        "content": "### Razorpay webhook\nSubscribe to `payment_link.paid`. The signature is checked against the raw body, and a retried webhook can never renew twice.",
+        "width": 420,
+        "height": 150
+      }
+    },
+    {
+      "id": "81f05f4a-2f43-58be-e050-da94c885d6e0",
+      "name": "Razorpay webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "gym/razorpay",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "webhookId": "2ce4b32f-f1da-aced-6716-991d066dad1f"
+    },
+    {
+      "id": "135f4c5c-61fd-d2c7-50e7-14c1359191ac",
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        230,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst raw = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst secret = $env.RAZORPAY_WEBHOOK_SECRET;\nconst got = Buffer.from(String($input.first().json.headers['x-razorpay-signature'] || ''));\nconst want = Buffer.from(crypto.createHmac('sha256', secret || 'unset').update(raw).digest('hex'));\nif (!secret || got.length !== want.length || !crypto.timingSafeEqual(got, want)) return [{ json: { apply: false, code: 401 } }];\nconst e = JSON.parse(raw.toString('utf8'));\nconst pay = e.payload?.payment?.entity, link = e.payload?.payment_link?.entity;\nconst member = Number(link?.notes?.member_id);\nif (e.event !== 'payment_link.paid' || !pay?.id || !Number.isInteger(member)) return [{ json: { apply: false, code: 200 } }];\nreturn [{ json: { apply: true, code: 200, member, amount: Math.round(pay.amount / 100), ref: 'rzp:' + pay.id } }];"
+      }
+    },
+    {
+      "id": "864b8c0a-2ebc-45e2-e642-db83c40cfbd5",
+      "name": "Payment for a member?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "9b66bdaa-ffd6-f76e-92ce-5d54c697605b",
+              "leftValue": "={{ $json.apply }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "11cbfdf6-0c61-9373-dd75-1b66e7e38ff2",
+      "name": "Renew membership",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        690,
+        -90
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select apply_payment((j->>'member')::int, (j->>'amount')::int, 'online', j->>'ref') as result from (select $1::jsonb j) d",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [JSON.stringify($json)] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "gymPostgresCred1",
+          "name": "Gym Postgres"
+        }
+      }
+    },
+    {
+      "id": "28f3448f-ca61-469c-d6de-3b7867861c99",
+      "name": "Acknowledge",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        920,
+        -90
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true } }}",
+        "options": {
+          "responseCode": "={{ 200 }}"
+        }
+      }
+    },
+    {
+      "id": "36d3b1e7-817b-4a98-94ba-3aa80f0dc4ec",
+      "name": "Confirmation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1150,
+        -90
+      ],
+      "parameters": {
+        "jsCode": "const r = $('Renew membership').first().json.result, ref = $('Verify signature').first().json.ref;\nreturn r.ok && !r.duplicate ? [{ json: { audience: 'member', to: r.phone, template: 'payment_confirmed', params: [r.name, r.amount, r.plan, r.expiry], dedupe_key: 'paid:' + ref } }] : [];"
+      }
+    },
+    {
+      "id": "265669a0-9bba-9edb-e211-f37c53a8cf0c",
+      "name": "Send WhatsApp",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1380,
+        -90
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gymWaSend0000001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {}
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "93c5d781-cda1-bd64-d901-544c64834a74",
+      "name": "Ignore or reject",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        690,
+        90
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: $json.code === 200 } }}",
+        "options": {
+          "responseCode": "={{ $json.code }}"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Razorpay webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Payment for a member?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Payment for a member?": {
+      "main": [
+        [
+          {
+            "node": "Renew membership",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ignore or reject",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Renew membership": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acknowledge": {
+      "main": [
+        [
+          {
+            "node": "Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirmation": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {}
+}

@@ -1,0 +1,265 @@
+{
+  "id": "gymReminders0001",
+  "name": "Gym 04 - Fee reminders (daily 9 AM)",
+  "nodes": [
+    {
+      "id": "fc07c5b4-821b-095f-cb34-acbe6164c86b",
+      "name": "Every day 9 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "8605ee54-bfcf-8b4c-049c-d63ddb059ed1",
+      "name": "Expiring in 3, 1, 0 days",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        230,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select m.id, m.name, m.phone, m.plan_name, m.price, m.days_left, to_char(m.expiry_date, 'DD Mon YYYY') as expiry,\n       'rem:' || m.id || ':' || m.expiry_date || ':' || m.days_left as key\nfrom members_live m\nwhere m.days_left in (3, 1, 0) and m.wa_opt_in\n  and not exists (select 1 from messages x where x.dedupe_key = 'rem:' || m.id || ':' || m.expiry_date || ':' || m.days_left and x.status <> 'failed')",
+        "options": {
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "gymPostgresCred1",
+          "name": "Gym Postgres"
+        }
+      }
+    },
+    {
+      "id": "1641e998-6920-3dc1-9b42-5ca0ba3ef6d6",
+      "name": "Due members",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().filter((i) => i.json.id);"
+      }
+    },
+    {
+      "id": "c8eb763a-ff94-81f8-3f9f-4239bcd57263",
+      "name": "Razorpay set up?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        690,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "3d52f7a5-fd34-20ec-6066-e502da5f0773",
+              "leftValue": "={{ !!$env.RAZORPAY_KEY_ID }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "29ea9825-9310-467c-f29e-72c5f293d8c7",
+      "name": "Create payment link",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        920,
+        -90
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.razorpay.com/v1/payment_links",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Basic ' + ($env.RAZORPAY_KEY_ID + ':' + $env.RAZORPAY_KEY_SECRET).base64Encode() }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ amount: $json.price * 100, currency: 'INR', description: $json.plan_name + ' membership renewal', customer: { name: $json.name, contact: '+' + $json.phone }, notify: { sms: false, email: false }, reference_id: $json.key.slice(0, 40), notes: { member_id: String($json.id) } }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "529321e7-6f1d-4ef6-05cd-e977a576606b",
+      "name": "Write reminder",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1150,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const m = $('Due members').item.json;\nconst link = $json.short_url || ($env.SITE_URL + '/pay?m=' + m.id + '&a=' + m.price);\nconst when = { 0: 'today', 1: 'tomorrow', 3: 'in 3 days' }[m.days_left];\nreturn { json: { audience: 'member', to: m.phone, template: 'membership_reminder', params: [m.name, m.plan_name, $env.GYM_NAME, when, m.expiry, m.price, link], dedupe_key: m.key } };"
+      }
+    },
+    {
+      "id": "da402d8d-7507-4dcd-a399-72ffafef620f",
+      "name": "Send WhatsApp",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1380,
+        0
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gymWaSend0000001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {}
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "fe117c8e-0cde-9bab-81a5-0a2d8e1d3997",
+      "name": "Run now",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        180
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Run now": {
+      "main": [
+        [
+          {
+            "node": "Expiring in 3, 1, 0 days",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every day 9 AM": {
+      "main": [
+        [
+          {
+            "node": "Expiring in 3, 1, 0 days",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expiring in 3, 1, 0 days": {
+      "main": [
+        [
+          {
+            "node": "Due members",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Due members": {
+      "main": [
+        [
+          {
+            "node": "Razorpay set up?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Razorpay set up?": {
+      "main": [
+        [
+          {
+            "node": "Create payment link",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Write reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create payment link": {
+      "main": [
+        [
+          {
+            "node": "Write reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write reminder": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {}
+}

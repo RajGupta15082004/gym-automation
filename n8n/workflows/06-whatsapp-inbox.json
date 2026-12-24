@@ -1,0 +1,823 @@
+{
+  "id": "gymWhatsApp00001",
+  "name": "Gym 06 - WhatsApp inbox and owner commands",
+  "nodes": [
+    {
+      "id": "c0edf31c-f656-e502-9223-6ffeb6e3736b",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -396.00000000000006
+      ],
+      "parameters": {
+        "content": "### Owner commands\n`report` `pending` `paid Rahul` `paid Rahul 1500` `paid 9876543210` `help`\nOnly numbers in `OWNER_PHONES` can use these. Anyone can send STOP or START.",
+        "width": 420,
+        "height": 150
+      }
+    },
+    {
+      "id": "7f2f7040-e6b2-3e2e-ee3b-b2dae18d6e11",
+      "name": "Meta verification",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        -180
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "gym/whatsapp",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "4a154097-3807-7321-8890-b58a705a91cf"
+    },
+    {
+      "id": "cb361874-7902-0ac0-1365-44e9754ee177",
+      "name": "Return challenge",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        230,
+        -180
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $env.WA_VERIFY_TOKEN && $json.query['hub.verify_token'] === $env.WA_VERIFY_TOKEN ? $json.query['hub.challenge'] : 'forbidden' }}",
+        "options": {
+          "responseCode": "={{ $env.WA_VERIFY_TOKEN && $json.query['hub.verify_token'] === $env.WA_VERIFY_TOKEN ? 200 : 403 }}"
+        }
+      }
+    },
+    {
+      "id": "2e4b33a7-0c4f-637f-e97c-289e75db2549",
+      "name": "Incoming message",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "gym/whatsapp",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "webhookId": "65902ac6-0289-fd0b-8f67-91e150e9a5f9"
+    },
+    {
+      "id": "dd94d039-c17e-ab0e-b889-dc66a242e692",
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        230,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst raw = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst secret = $env.WA_APP_SECRET;\nif (secret) {\n  const got = Buffer.from(String($input.first().json.headers['x-hub-signature-256'] || ''));\n  const want = Buffer.from('sha256=' + crypto.createHmac('sha256', secret).update(raw).digest('hex'));\n  if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return [{ json: { code: 401, events: [] } }];\n} else if ($env.WA_DRY_RUN !== 'true') return [{ json: { code: 401, events: [] } }]; // unsigned only while testing\nconst events = [];\nfor (const entry of JSON.parse(raw.toString('utf8')).entry || []) for (const c of entry.changes || []) {\n  for (const m of c.value?.messages || []) events.push({ kind: 'message', wa_id: m.id, phone: m.from, text: (m.text?.body || m.button?.text || '[' + m.type + ']').slice(0, 1000) });\n  for (const s of c.value?.statuses || []) events.push({ kind: 'status', wa_id: s.id, status: s.status, error: s.errors ? JSON.stringify(s.errors) : null });\n}\nreturn [{ json: { code: 200, events } }];"
+      }
+    },
+    {
+      "id": "f8d2e7d6-ff43-3576-e8e4-1f600e0918ce",
+      "name": "Acknowledge",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: $json.code === 200 } }}",
+        "options": {
+          "responseCode": "={{ $json.code }}"
+        }
+      }
+    },
+    {
+      "id": "71f672d2-9ff9-03e5-11ec-e6bf188ac0b5",
+      "name": "Split events",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        690,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return $('Verify signature').first().json.events.map((json) => ({ json }));"
+      }
+    },
+    {
+      "id": "7e532803-2b73-3ab7-d678-0d12ab8f44be",
+      "name": "Message or status?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        920,
+        0
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "message",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "aa76bb05-0ef2-db09-c36b-6bc91483d30a",
+                    "leftValue": "={{ $json.kind }}",
+                    "rightValue": "message",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "status",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "4b90759d-c1c9-4441-54c5-880e41a7781f",
+                    "leftValue": "={{ $json.kind }}",
+                    "rightValue": "status",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "7e023712-c6e7-5418-ea97-d573eebbcbe4",
+      "name": "Update delivery status",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1150,
+        180
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "update messages set status = j->>'status', error = j->>'error' from (select $1::jsonb j) d\nwhere wa_id = j->>'wa_id' and not (status = 'read' and j->>'status' <> 'failed')",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [JSON.stringify($json)] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "gymPostgresCred1",
+          "name": "Gym Postgres"
+        }
+      }
+    },
+    {
+      "id": "d798c23d-b8eb-be56-b9f2-2c250b469efe",
+      "name": "Log once",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1150,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "insert into messages (direction, phone, body, wa_id, status)\nselect 'in', j->>'phone', j->>'text', j->>'wa_id', 'received' from (select $1::jsonb j) d\non conflict (wa_id) do nothing returning phone, body, wa_id",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [JSON.stringify($json)] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "gymPostgresCred1",
+          "name": "Gym Postgres"
+        }
+      }
+    },
+    {
+      "id": "859c374a-a33f-6d09-7635-8d1e1679144a",
+      "name": "Read command",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1380,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const owners = String($env.OWNER_PHONES || '').split(',').map((s) => s.replace(/\\D/g, '')).filter(Boolean);\nreturn $input.all().filter((i) => i.json.wa_id).map(({ json: m }) => {\n  const t = String(m.body || '').trim(), low = t.toLowerCase();\n  const out = { phone: m.phone, wa_id: m.wa_id, cmd: 'other' };\n  if (low === 'stop' || low === 'start') out.cmd = low;\n  else if (owners.includes(m.phone)) {\n    const p = t.match(/^paid\\s+(.+)$/i);\n    if (low === 'report' || low === 'pending') out.cmd = low;\n    else if (p) {\n      const a = p[1].match(/^(.*\\S)\\s+(?:rs\\.?\\s*|₹\\s*)?(\\d{2,6})$/i);\n      out.cmd = 'paid'; out.who = (a ? a[1] : p[1]).trim(); out.amount = a ? Number(a[2]) : null;\n      const digits = out.who.replace(/[\\s+-]/g, '');\n      out.digits = /^\\d{10,12}$/.test(digits) ? digits.slice(-10) : null;\n    } else out.cmd = 'help';\n  }\n  return { json: out };\n});"
+      }
+    },
+    {
+      "id": "115397ea-48eb-003c-e5fb-ce4873ce932b",
+      "name": "Which command?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1610,
+        0
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "report",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "c37efe97-dd45-748e-75ac-79d503349aee",
+                    "leftValue": "={{ $json.cmd }}",
+                    "rightValue": "report",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "pending",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "c3b20513-073f-dcd6-227d-01b504e6ce1f",
+                    "leftValue": "={{ $json.cmd }}",
+                    "rightValue": "pending",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "paid",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "efa5b02d-9db6-d7cb-cd05-7646528d50df",
+                    "leftValue": "={{ $json.cmd }}",
+                    "rightValue": "paid",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "help",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "d45d952d-c499-fa01-f8d5-229c2a210360",
+                    "leftValue": "={{ $json.cmd }}",
+                    "rightValue": "help",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "stop",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "ae6f45d9-34c9-6e9a-cde5-0d44b5029ddb",
+                    "leftValue": "={{ $json.cmd }}",
+                    "rightValue": "stop",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "start",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "be1cc872-112b-a220-d763-95fd0ff05be8",
+                    "leftValue": "={{ $json.cmd }}",
+                    "rightValue": "start",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "other",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "85ec3617-beea-4454-6937-79c37a889fe3",
+                    "leftValue": "={{ $json.cmd }}",
+                    "rightValue": "other",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "2b25f979-108d-1cfe-c704-3f19e0c5bc77",
+      "name": "Live numbers",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1840,
+        -270
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select gym_report() as r, $1::jsonb as c",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [JSON.stringify($json)] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "gymPostgresCred1",
+          "name": "Gym Postgres"
+        }
+      }
+    },
+    {
+      "id": "dbccc72e-07bc-2267-1558-9773ebe19357",
+      "name": "Write report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2070,
+        -270
+      ],
+      "parameters": {
+        "jsCode": "const rs = (n) => 'Rs ' + Number(n).toLocaleString('en-IN');\nreturn $input.all().map(({ json: { r, c } }) => {\n  const list = r.pending_list.slice(0, 25).map((p, i) => (i + 1) + '. ' + p.name + ' - ' + rs(p.price) + (p.days_left < 0 ? ' - expired ' + -p.days_left + ' days ago' : ' - fee pending')).join('\\n') || 'None';\n  const pending = '*Pending or overdue: ' + r.pending + ' (' + rs(r.pending_amount) + ')*\\n' + list;\n  const text = c.cmd === 'pending' ? pending : '*' + $env.GYM_NAME + ' - ' + r.date + '*\\nActive members: ' + r.active + '\\nExpiring in 7 days: ' + r.expiring + '\\nCollected today: ' + rs(r.today) + '\\nCollected this month: ' + rs(r.month) + '\\nNew enquiries: ' + r.new_enquiries + '\\n\\n' + pending;\n  return { json: { audience: 'reply', to: c.phone, text } };\n});"
+      }
+    },
+    {
+      "id": "2ef9d96a-40fe-35cc-f0b8-2413a85c9836",
+      "name": "Find member and renew",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1840,
+        -90
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "with d as (select $1::jsonb j),\nhits as (\n  select m.id, m.name, m.phone, m.plan_name, lower(m.name) = lower(d.j->>'who') as exact from members_live m, d\n  where case when d.j->>'digits' is not null then right(m.phone, 10) = d.j->>'digits'\n        else position(lower(d.j->>'who') in lower(m.name)) > 0 end),\npick as (select * from hits where exact or not exists (select 1 from hits where exact))\nselect d.j as c, (select coalesce(jsonb_agg(to_jsonb(p) - 'exact'), '[]') from pick p) as matches,\n  case when (select count(*) from pick) = 1\n    then apply_payment((select id from pick), (d.j->>'amount')::int, 'cash', 'wa:' || (d.j->>'wa_id')) end as result\nfrom d",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [JSON.stringify($json)] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "gymPostgresCred1",
+          "name": "Gym Postgres"
+        }
+      }
+    },
+    {
+      "id": "a30db079-b4a5-656c-4034-585a45ddbe45",
+      "name": "Payment reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2070,
+        -90
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().flatMap(({ json: { c, matches, result: r } }) => {\n  const reply = (text) => ({ json: { audience: 'reply', to: c.phone, text } });\n  if (!matches.length) return [reply('No member found for \"' + c.who + '\". Check the spelling or send: paid 9876543210')];\n  if (matches.length > 1) return [reply(matches.length + ' members match \"' + c.who + '\". Nothing was changed. Send one of these:\\n' + matches.slice(0, 10).map((m) => 'paid ' + m.phone.slice(-10) + '  (' + m.name + ', ' + m.plan_name + ')').join('\\n'))];\n  if (!r?.ok || r.duplicate) return [];\n  const ref = 'wa:' + c.wa_id;\n  return [reply('Done. Rs ' + r.amount + ' cash recorded for ' + r.name + '. ' + r.plan + ' valid till ' + r.expiry + '.'), { json: { audience: 'member', to: r.phone, template: 'payment_confirmed', params: [r.name, r.amount, r.plan, r.expiry], dedupe_key: 'paid:' + ref } }];\n});"
+      }
+    },
+    {
+      "id": "dee8af1c-92fc-6044-a0f8-de4d3da991ed",
+      "name": "Help text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1840,
+        54
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({ json: c }) => ({ json: { audience: 'reply', to: c.phone, text: 'Commands:\\nreport - live summary\\npending - unpaid and overdue members\\npaid Rahul - record cash at plan price\\npaid Rahul 1500 - record a different amount\\npaid 9876543210 - use a phone number' } }));"
+      }
+    },
+    {
+      "id": "d453761c-495e-3365-3d59-e07fb16f3aa0",
+      "name": "Update opt-in",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1840,
+        198.00000000000003
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "with d as (select $1::jsonb j),\nm as (update members set wa_opt_in = (j->>'cmd' = 'start'), opt_in_at = case when j->>'cmd' = 'start' then now() else opt_in_at end from d where phone = j->>'phone' returning 1),\ne as (update enquiries set wa_opt_in = (j->>'cmd' = 'start') from d where phone = j->>'phone' returning 1)\nselect j->>'phone' as phone, j->>'cmd' as cmd from d",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [JSON.stringify($json)] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "gymPostgresCred1",
+          "name": "Gym Postgres"
+        }
+      }
+    },
+    {
+      "id": "f1bff356-8a50-bbdf-e4aa-1626f382c3c9",
+      "name": "Opt-in reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2070,
+        198.00000000000003
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({ json: c }) => ({ json: { audience: 'reply', to: c.phone, text: c.cmd === 'start' ? 'You will receive membership updates again. Reply STOP any time to stop.' : 'Done. You will not get any more reminders from us. Reply START to turn them back on.' } }));"
+      }
+    },
+    {
+      "id": "158f046c-31c3-f5ca-1d13-c2b0935788c9",
+      "name": "Mark enquiry responded",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1840,
+        360
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "update enquiries set status = 'responded' where phone = $1::jsonb->>'phone' and status = 'new'",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [JSON.stringify($json)] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "gymPostgresCred1",
+          "name": "Gym Postgres"
+        }
+      }
+    },
+    {
+      "id": "d094610b-affa-e891-91b0-02fb9906aa3a",
+      "name": "Send WhatsApp",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        2300,
+        0
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gymWaSend0000001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {}
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Meta verification": {
+      "main": [
+        [
+          {
+            "node": "Return challenge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Incoming message": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acknowledge": {
+      "main": [
+        [
+          {
+            "node": "Split events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split events": {
+      "main": [
+        [
+          {
+            "node": "Message or status?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message or status?": {
+      "main": [
+        [
+          {
+            "node": "Log once",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update delivery status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log once": {
+      "main": [
+        [
+          {
+            "node": "Read command",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read command": {
+      "main": [
+        [
+          {
+            "node": "Which command?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Which command?": {
+      "main": [
+        [
+          {
+            "node": "Live numbers",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Live numbers",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Find member and renew",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Help text",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update opt-in",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update opt-in",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark enquiry responded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Live numbers": {
+      "main": [
+        [
+          {
+            "node": "Write report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write report": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find member and renew": {
+      "main": [
+        [
+          {
+            "node": "Payment reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Payment reply": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Help text": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update opt-in": {
+      "main": [
+        [
+          {
+            "node": "Opt-in reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Opt-in reply": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {}
+}

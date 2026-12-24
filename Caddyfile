@@ -1,0 +1,30 @@
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	# Only the gym webhooks are public. The n8n editor is never exposed here.
+	handle_path /api/* {
+		request_body {
+			max_size 1MB
+		}
+		rewrite * /webhook/gym{uri}
+		reverse_proxy n8n:5678 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	handle {
+		root * /srv
+		# Built files have hashed names. Photos and pages are re-checked so edits show up.
+		@hashed path /assets/*
+		@other not path /assets/*
+		header @hashed Cache-Control "public, max-age=31536000, immutable"
+		header @other Cache-Control "no-cache"
+		header {
+			X-Content-Type-Options nosniff
+			X-Frame-Options SAMEORIGIN
+			Referrer-Policy strict-origin-when-cross-origin
+		}
+		try_files {path} /index.html
+		file_server
+	}
+}
