@@ -65,3 +65,5 @@ n8n's editor is only reachable from the server itself. Open it with `ssh -L 5678
 Back up daily: `docker compose exec -T db pg_dump -U gym gym > backup.sql`. Keep `.env` safe too.
 
 Costs and what to collect from the owner: [docs/owner-checklist.md](docs/owner-checklist.md).
+
+How everything works, with diagrams and interview questions: [docs/project-guide.md](docs/project-guide.md).
